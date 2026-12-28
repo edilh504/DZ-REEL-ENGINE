@@ -10,6 +10,7 @@ import {
   ALL_ROTATING_STYLES,
   AdScript,
   BatchExportProgress,
+  CustomReferenceStyle,
   ExportFormat,
   HistoryEntry,
   IconTheme,
@@ -117,6 +118,10 @@ function buildCacheKey(
     config.colors.primary,
     config.colors.secondary,
     config.colors.background,
+    config.enableSfx,
+    config.customRefStyle?.name ?? '',
+    config.customRefStyle?.bgA ?? '',
+    config.customRefStyle?.primary ?? '',
     logoSig,
     musicSig,
   ]);
@@ -151,6 +156,7 @@ export default function App() {
 
   const [preferredFormat, setPreferredFormat] = useState<ExportFormat>('mp4');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isAnalyzingRef, setIsAnalyzingRef] = useState(false);
   const [editingReel, setEditingReel] = useState<ReelItem | null>(null);
   const [batchProgress, setBatchProgress] = useState<BatchExportProgress | null>(null);
   const [singleExportProgress, setSingleExportProgress] = useState<{
@@ -303,18 +309,27 @@ export default function App() {
 
   const selectedReel = reels.find((r) => r.id === selectedReelId) ?? reels[0] ?? null;
 
-  // Build live mixed preview audio (documentary voiceover + ducked background music)
+  // Build live mixed preview audio (documentary voiceover + ducked background music + optional cut SFX)
   useEffect(() => {
     let active = true;
     const voiceBuf = selectedReel ? voiceBuffers[selectedReel.id] ?? null : null;
     const musicBuf = decodedMusic?.audioBuffer ?? null;
+    const reelTimings = selectedReel ? resolveReelTimings(selectedReel, config.durationSec) : null;
+    const sfxTimes =
+      config.enableSfx && reelTimings
+        ? [
+            reelTimings.hookEnd,
+            reelTimings.ideaEnd,
+            ...(reelTimings.hasDedicatedDetailScene ? [reelTimings.detailEnd] : []),
+          ]
+        : undefined;
 
-    if (!voiceBuf && !musicBuf) {
+    if (!voiceBuf && !musicBuf && (!sfxTimes || sfxTimes.length === 0)) {
       setPreviewMixedAudio({ audioBuffer: null, beatEnvelope: null });
       return;
     }
 
-    if (!voiceBuf && musicBuf) {
+    if (!voiceBuf && musicBuf && (!sfxTimes || sfxTimes.length === 0)) {
       setPreviewMixedAudio({
         audioBuffer: musicBuf,
         beatEnvelope: decodedMusic?.beatEnvelope ?? null,
@@ -328,6 +343,7 @@ export default function App() {
       config.durationSec,
       selectedReel?.voiceLeadOffset ?? 0,
       selectedReel?.voicePlaybackRate ?? 1,
+      sfxTimes,
     )
       .then((mixed) => {
         if (!active) return;
@@ -351,9 +367,11 @@ export default function App() {
     selectedReel?.id,
     selectedReel?.voiceLeadOffset,
     selectedReel?.voicePlaybackRate,
+    selectedReel?.voiceSceneTimings,
     voiceBuffers,
     decodedMusic,
     config.durationSec,
+    config.enableSfx,
   ]);
 
   const handleGenerateVoice = useCallback(
@@ -533,6 +551,69 @@ export default function App() {
     setMusicInfo(null);
     await saveMusicAsset(null);
     showNotice('info', 'Música de fondo quitada.');
+  };
+
+  const handleAnalyzeReference = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      showNotice('error', 'Sube una imagen PNG, JPG o WebP de tu referencia visual.');
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      showNotice('error', 'La imagen de referencia supera los 6 MB. Usa una captura más ligera.');
+      return;
+    }
+
+    setIsAnalyzingRef(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('No se pudo leer la imagen.'));
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch('/api/analyze-reference', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl: dataUrl }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload?.style) {
+        throw new Error(payload?.error || 'No se pudo analizar la referencia visual.');
+      }
+
+      const extracted = payload.style as CustomReferenceStyle;
+      exportedCacheRef.current.clear();
+      setConfig((prev) => ({
+        ...prev,
+        customRefStyle: extracted,
+        styleMode: 'custom_ref',
+        lockReferenceStyle: false,
+      }));
+      if (reels.length > 0) {
+        setReels((prev) =>
+          prev.map((r) => ({
+            ...r,
+            styleId: 'custom_ref',
+            status: r.status === 'exported' ? 'ready' : r.status,
+            exportedFormat: undefined,
+          })),
+        );
+      }
+      showNotice(
+        'success',
+        `Referencia aplicada: «${extracted.name}» (${extracted.layout} · corte ${extracted.transition}).`,
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'No se pudo copiar la referencia visual.';
+      showNotice('error', msg);
+    } finally {
+      setIsAnalyzingRef(false);
+    }
   };
 
   const handleGenerateToday = useCallback(
@@ -907,7 +988,7 @@ export default function App() {
       showNotice(
         'success',
         mode === 'rotate'
-          ? 'Se aplicó la alternancia entre las 4 referencias a la cola actual.'
+          ? 'Se aplicó la alternancia entre las 6 referencias a la cola actual.'
           : 'Se aplicó el estilo de referencia seleccionado a todos los reels de la cola.',
       );
     }
@@ -1031,15 +1112,23 @@ export default function App() {
 
     try {
       const voiceBuf = voiceBuffers[reel.id] ?? null;
+      const reelTimings = resolveReelTimings(reel, config.durationSec);
+      const sfxTimes = config.enableSfx
+        ? [
+            reelTimings.hookEnd,
+            reelTimings.ideaEnd,
+            ...(reelTimings.hasDedicatedDetailScene ? [reelTimings.detailEnd] : []),
+          ]
+        : undefined;
       const mixedBuffer = await mixVoiceAndMusic(
         voiceBuf,
         decodedMusic?.audioBuffer ?? null,
         config.durationSec,
         reel.voiceLeadOffset ?? 0,
         reel.voicePlaybackRate ?? 1,
+        sfxTimes,
       );
       const exportEnvelope = mixedBuffer ? computeBeatEnvelope(mixedBuffer) : decodedMusic?.beatEnvelope ?? null;
-      const reelTimings = resolveReelTimings(reel, config.durationSec);
 
       const result = await exportSingleReel({
         reel,
@@ -1049,6 +1138,7 @@ export default function App() {
           durationSec: config.durationSec,
           sceneTimings: reelTimings,
           colors: config.colors,
+          customRefStyle: config.customRefStyle,
           logoImage,
         },
         audioBuffer: mixedBuffer,
@@ -1152,15 +1242,23 @@ export default function App() {
         );
 
         const voiceBuf = voiceBuffers[reel.id] ?? null;
+        const reelTimings = resolveReelTimings(reel, config.durationSec);
+        const sfxTimes = config.enableSfx
+          ? [
+              reelTimings.hookEnd,
+              reelTimings.ideaEnd,
+              ...(reelTimings.hasDedicatedDetailScene ? [reelTimings.detailEnd] : []),
+            ]
+          : undefined;
         const mixedBuffer = await mixVoiceAndMusic(
           voiceBuf,
           decodedMusic?.audioBuffer ?? null,
           config.durationSec,
           reel.voiceLeadOffset ?? 0,
           reel.voicePlaybackRate ?? 1,
+          sfxTimes,
         );
         const exportEnvelope = mixedBuffer ? computeBeatEnvelope(mixedBuffer) : decodedMusic?.beatEnvelope ?? null;
-        const reelTimings = resolveReelTimings(reel, config.durationSec);
 
         const result = await exportSingleReel({
           reel,
@@ -1170,6 +1268,7 @@ export default function App() {
             durationSec: config.durationSec,
             sceneTimings: reelTimings,
             colors: config.colors,
+            customRefStyle: config.customRefStyle,
             logoImage,
           },
           audioBuffer: mixedBuffer,
@@ -1428,6 +1527,7 @@ export default function App() {
                   musicInfo={musicInfo}
                   hasReels={reels.length > 0}
                   isGenerating={isGenerating}
+                  isAnalyzingRef={isAnalyzingRef}
                   isExporting={isAnyExporting}
                   onChangeConfig={handleChangeConfig}
                   onApplyStyleMode={handleApplyStyleMode}
@@ -1436,6 +1536,7 @@ export default function App() {
                   onRemoveLogo={handleRemoveLogo}
                   onUploadMusic={handleUploadMusic}
                   onRemoveMusic={handleRemoveMusic}
+                  onAnalyzeReference={handleAnalyzeReference}
                   onGenerateToday={() => handleGenerateToday(false)}
                 />
               </div>
@@ -1447,6 +1548,7 @@ export default function App() {
                   topic={config.topic.trim()}
                   durationSec={config.durationSec}
                   colors={config.colors}
+                  customRefStyle={config.customRefStyle}
                   logoImage={logoImage}
                   audioBuffer={previewMixedAudio.audioBuffer}
                   beatEnvelope={previewMixedAudio.beatEnvelope}

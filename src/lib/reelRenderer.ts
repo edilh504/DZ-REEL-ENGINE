@@ -1,4 +1,5 @@
 import {
+  CustomReferenceStyle,
   ReelColors,
   ReelItem,
   SceneTimings,
@@ -8,6 +9,11 @@ import { renderGridMotionFrame } from './gridMotionRenderer';
 import { renderEditorialMonoFrame } from './editorialMonoRenderer';
 import { renderSocialRedFrame } from './socialRedRenderer';
 import { renderStudioStageFrame } from './studioStageRenderer';
+import {
+  renderCustomRefFrame,
+  renderKineticZoomFrame,
+  renderNeonWaveFrame,
+} from './kineticStylesRenderer';
 
 export interface RenderReelOptions {
   businessName: string;
@@ -18,6 +24,7 @@ export interface RenderReelOptions {
   sceneTimings?: SceneTimings;
   beatEnergy?: number; // 0..1 optional real audio reactivity
   showSafeGuides?: boolean;
+  customRefStyle?: CustomReferenceStyle | null;
 }
 
 export function renderReelFrame(
@@ -51,6 +58,21 @@ export function renderReelFrame(
 
     if (reel.styleId === 'studio_stage') {
       renderStudioStageFrame(ctx, reel, timeSec, resolvedOpts);
+      return;
+    }
+
+    if (reel.styleId === 'kinetic_zoom') {
+      renderKineticZoomFrame(ctx, reel, timeSec, resolvedOpts);
+      return;
+    }
+
+    if (reel.styleId === 'neon_wave') {
+      renderNeonWaveFrame(ctx, reel, timeSec, resolvedOpts);
+      return;
+    }
+
+    if (reel.styleId === 'custom_ref') {
+      renderCustomRefFrame(ctx, reel, timeSec, resolvedOpts);
       return;
     }
 

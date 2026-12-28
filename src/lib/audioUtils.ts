@@ -280,10 +280,80 @@ export function detectVoiceSceneTimings(
   };
 }
 
+function scheduleWhoosh(
+  ctx: OfflineAudioContext,
+  startTime: number,
+  duration = 0.24,
+  gainPeak = 0.16,
+): void {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * duration));
+  const noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = noiseBuf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(320, startTime);
+  filter.frequency.exponentialRampToValueAtTime(2200, startTime + duration * 0.45);
+  filter.frequency.exponentialRampToValueAtTime(480, startTime + duration);
+  filter.Q.value = 1.6;
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, startTime);
+  gain.gain.linearRampToValueAtTime(gainPeak, startTime + duration * 0.35);
+  gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(startTime);
+  src.stop(startTime + duration + 0.02);
+}
+
+function schedulePop(ctx: OfflineAudioContext, startTime: number, pitch = 520, gainPeak = 0.11): void {
+  const osc = ctx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(pitch * 1.45, startTime);
+  osc.frequency.exponentialRampToValueAtTime(pitch * 0.55, startTime + 0.09);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, startTime);
+  gain.gain.linearRampToValueAtTime(gainPeak, startTime + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.1);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(startTime);
+  osc.stop(startTime + 0.12);
+}
+
+function scheduleChime(ctx: OfflineAudioContext, startTime: number, gainPeak = 0.12): void {
+  const notes = [523.25, 659.25, 783.99]; // C5 - E5 - G5 crisp bright close
+  notes.forEach((freq, i) => {
+    const t = startTime + i * 0.05;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(gainPeak * (1 - i * 0.15), t + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.58);
+  });
+}
+
 /**
  * Mixes a documentary voiceover track on top of optional background music with automatic ducking
- * (lowering music smoothly to ~18% while narration plays, rising smoothly after).
- * Trims leading dead silence so voice aligns precisely to detected SceneTimings!
+ * plus optional procedural cut SFX (whooshes, pops, closing chime) so reels feel alive!
  */
 export async function mixVoiceAndMusic(
   voiceBuffer: AudioBuffer | null,
@@ -291,8 +361,10 @@ export async function mixVoiceAndMusic(
   durationSec: number,
   voiceLeadOffset = 0,
   voicePlaybackRate = 1,
+  sfxTimes?: number[],
 ): Promise<AudioBuffer | null> {
-  if (!voiceBuffer && !musicBuffer) return null;
+  const hasSfx = Array.isArray(sfxTimes) && sfxTimes.length > 0;
+  if (!voiceBuffer && !musicBuffer && !hasSfx) return null;
 
   const targetDur = Math.max(1, Math.min(MAX_ENVELOPE_SECONDS, durationSec));
   const sampleRate = 48000;
@@ -316,7 +388,6 @@ export async function mixVoiceAndMusic(
     musicGain.gain.linearRampToValueAtTime(baseVol, Math.min(0.22, targetDur * 0.05));
 
     if (voiceBuffer) {
-      // Gently swell music back up smoothly once narration finishes
       const voiceEnd = Math.min(targetDur - 0.9, voiceTimelineStart + effectiveVoiceDur - 0.1);
       if (voiceEnd > 0.5) {
         musicGain.gain.setValueAtTime(baseVol, voiceEnd);
@@ -343,7 +414,6 @@ export async function mixVoiceAndMusic(
     const voiceGain = offline.createGain();
     const maxPlayTimeline = Math.max(0.1, targetDur - voiceTimelineStart);
 
-    // Subtle cinematic warmth / presence using gentle EQ
     const lowShelf = offline.createBiquadFilter();
     lowShelf.type = 'lowshelf';
     lowShelf.frequency.value = 175;
@@ -369,6 +439,22 @@ export async function mixVoiceAndMusic(
       safeOffset,
       Math.min(maxPlayTimeline * safeRate, Math.max(0.05, voiceBuffer.duration - safeOffset)),
     );
+  }
+
+  if (hasSfx && sfxTimes) {
+    // Opening punch pop
+    schedulePop(offline, 0.04, 620, 0.13);
+    sfxTimes.forEach((cutT, i) => {
+      const clamped = Math.max(0.15, Math.min(targetDur - 0.35, cutT));
+      if (i === sfxTimes.length - 1) {
+        // Warm chime + crisp whoosh into closing CTA
+        scheduleWhoosh(offline, Math.max(0.05, clamped - 0.14), 0.24, 0.15);
+        scheduleChime(offline, clamped, 0.11);
+      } else {
+        scheduleWhoosh(offline, Math.max(0.05, clamped - 0.12), 0.22, 0.16);
+        schedulePop(offline, clamped + 0.04, 480 + i * 75, 0.09);
+      }
+    });
   }
 
   return await offline.startRendering();

@@ -24,7 +24,28 @@ export type ReelStyleId =
   | 'grid_motion'
   | 'editorial_mono'
   | 'social_red'
-  | 'studio_stage';
+  | 'studio_stage'
+  | 'kinetic_zoom'
+  | 'neon_wave'
+  | 'custom_ref';
+
+export interface CustomReferenceStyle {
+  name: string;
+  bgA: string;
+  bgB: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  text: string;
+  muted: string;
+  isDark: boolean;
+  layout: 'poster' | 'split' | 'kinetic' | 'gallery';
+  texture: 'grid' | 'dots' | 'stripes' | 'none';
+  typography: 'sans_bold' | 'serif_mix' | 'mono_tech';
+  transition: 'zoom' | 'whip' | 'iris' | 'flash';
+  cardRadius: number;
+  summary?: string;
+}
 
 export type ReelStatus = 'ready' | 'regenerating' | 'exporting' | 'exported' | 'error';
 
@@ -83,6 +104,8 @@ export interface StudioConfig {
   styleMode: StyleSelectionMode;
   enableVoice: boolean;
   voicePreset: VoicePresetId;
+  enableSfx: boolean;
+  customRefStyle: CustomReferenceStyle | null;
 }
 
 export type VoiceStatus = 'none' | 'generating' | 'ready' | 'error';
@@ -285,7 +308,22 @@ export const REEL_STYLES: ReelStyleMeta[] = [
   {
     id: 'studio_stage',
     name: 'Estudio 3D (Ref. 4)',
-    shortDesc: 'Escenario cálido, presentadores 3D y equipo por separado',
+    shortDesc: '4 formatos, paletas dinámicas y equipo contextual',
+  },
+  {
+    id: 'kinetic_zoom',
+    name: 'Zoom Cinético (Ref. 5)',
+    shortDesc: 'Zooms rápidos, cortes whip, diagonales y alto impacto',
+  },
+  {
+    id: 'neon_wave',
+    name: 'Neon Synth (Ref. 6)',
+    shortDesc: 'Fondo oscuro, ondas luminosas, visor y espectro vivo',
+  },
+  {
+    id: 'custom_ref',
+    name: 'Mi Referencia',
+    shortDesc: 'Copia los colores, ritmo y estilo de tu propia imagen',
   },
 ];
 
@@ -294,6 +332,8 @@ export const ALL_ROTATING_STYLES: ReelStyleId[] = [
   'editorial_mono',
   'social_red',
   'studio_stage',
+  'kinetic_zoom',
+  'neon_wave',
 ];
 
 export const ROTATING_DARK_STYLES: ReelStyleId[] = [

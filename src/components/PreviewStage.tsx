@@ -13,6 +13,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  CustomReferenceStyle,
   REEL_HEIGHT,
   REEL_STYLES,
   REEL_WIDTH,
@@ -32,6 +33,7 @@ interface PreviewStageProps {
   topic: string;
   durationSec: number;
   colors: ReelColors;
+  customRefStyle?: CustomReferenceStyle | null;
   logoImage: HTMLImageElement | null;
   audioBuffer: AudioBuffer | null;
   beatEnvelope: number[] | null;
@@ -59,6 +61,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   topic,
   durationSec,
   colors,
+  customRefStyle,
   logoImage,
   audioBuffer,
   beatEnvelope,
@@ -178,6 +181,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     activeDuration,
     timings,
     colors,
+    customRefStyle,
     logoImage,
     beatEnvelope,
     showSafeGuides,
@@ -189,6 +193,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     activeDuration,
     timings,
     colors,
+    customRefStyle,
     logoImage,
     beatEnvelope,
     showSafeGuides,
@@ -206,6 +211,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       durationSec: inp.activeDuration,
       sceneTimings: inp.timings,
       colors: inp.colors,
+      customRefStyle: inp.customRefStyle,
       logoImage: inp.logoImage,
       beatEnergy: getBeatAtTime(inp.beatEnvelope, t),
       showSafeGuides: inp.showSafeGuides,
@@ -235,7 +241,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       drawFrameAt(timeRef.current);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reel, currentTime, isPlaying, businessName, topic, activeDuration, timings, colors, logoImage, beatEnvelope, showSafeGuides]);
+  }, [reel, currentTime, isPlaying, businessName, topic, activeDuration, timings, colors, customRefStyle, logoImage, beatEnvelope, showSafeGuides]);
 
   // Ultra-fluid direct-to-canvas animation loop (UI slider updates throttled to ~12fps)
   useEffect(() => {

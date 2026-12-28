@@ -5,6 +5,7 @@ import {
   Mic,
   Music,
   Play,
+  Sparkles,
   Trash2,
   Upload,
   Wand2,
@@ -26,6 +27,9 @@ const STYLE_SWATCHES: Record<ReelStyleId, { bg: string; accent: string }> = {
   editorial_mono: { bg: '#E6E6E8', accent: '#14171D' },
   social_red: { bg: '#0D0E11', accent: '#E11D2E' },
   studio_stage: { bg: '#FAF5EE', accent: '#0F766E' },
+  kinetic_zoom: { bg: '#0E0D0B', accent: '#FF4F17' },
+  neon_wave: { bg: '#070B1A', accent: '#22D3EE' },
+  custom_ref: { bg: '#1B1F2E', accent: '#FF5C35' },
 };
 
 interface LeftConfigPanelProps {
@@ -34,6 +38,7 @@ interface LeftConfigPanelProps {
   musicInfo: MusicAssetInfo | null;
   hasReels: boolean;
   isGenerating: boolean;
+  isAnalyzingRef: boolean;
   isExporting: boolean;
   onChangeConfig: (patch: Partial<StudioConfig>) => void;
   onApplyStyleMode: (mode: StyleSelectionMode) => void;
@@ -42,6 +47,7 @@ interface LeftConfigPanelProps {
   onRemoveLogo: () => void;
   onUploadMusic: (file: File) => void;
   onRemoveMusic: () => void;
+  onAnalyzeReference: (file: File) => void;
   onGenerateToday: () => void;
 }
 
@@ -57,6 +63,7 @@ export const LeftConfigPanel: React.FC<LeftConfigPanelProps> = ({
   musicInfo,
   hasReels,
   isGenerating,
+  isAnalyzingRef,
   isExporting,
   onChangeConfig,
   onApplyStyleMode,
@@ -65,10 +72,12 @@ export const LeftConfigPanel: React.FC<LeftConfigPanelProps> = ({
   onRemoveLogo,
   onUploadMusic,
   onRemoveMusic,
+  onAnalyzeReference,
   onGenerateToday,
 }) => {
   const logoInputRef = useRef<HTMLInputElement>(null);
   const musicInputRef = useRef<HTMLInputElement>(null);
+  const refImageInputRef = useRef<HTMLInputElement>(null);
 
   const canGenerate =
     config.businessName.trim().length > 0 &&
@@ -379,6 +388,23 @@ export const LeftConfigPanel: React.FC<LeftConfigPanelProps> = ({
             );
           })}
         </div>
+
+        <label className="flex items-start gap-2.5 cursor-pointer select-none pt-1">
+          <input
+            type="checkbox"
+            checked={config.enableSfx}
+            onChange={(e) => onChangeConfig({ enableSfx: e.target.checked })}
+            className="mt-0.5 w-4 h-4 rounded accent-[#FF5C35] bg-[#090B0E] border-[#2C3545] cursor-pointer"
+          />
+          <span className="flex flex-col">
+            <span className="text-xs font-medium text-slate-200">
+              Sonidos de corte (SFX)
+            </span>
+            <span className="text-[11px] text-slate-400 leading-snug">
+              Whoosh en cortes, pops y remate al cierre.
+            </span>
+          </span>
+        </label>
       </div>
 
       {/* Duración, cantidad y automatización */}
@@ -437,11 +463,11 @@ export const LeftConfigPanel: React.FC<LeftConfigPanelProps> = ({
           })}
         </div>
 
-        {/* Selector de los 4 estilos de referencia */}
+        {/* Selector de los 6 estilos de referencia + referencia propia */}
         <div className="flex flex-col gap-2 pt-2 border-t border-[#1C222D]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-300">
-              Estilo visual (4 referencias)
+              Estilo visual (6 + tu referencia)
             </span>
             {hasReels && (
               <button
@@ -454,10 +480,75 @@ export const LeftConfigPanel: React.FC<LeftConfigPanelProps> = ({
             )}
           </div>
 
+          <input
+            ref={refImageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onAnalyzeReference(file);
+              e.target.value = '';
+            }}
+          />
+
+          <button
+            type="button"
+            disabled={isAnalyzingRef}
+            onClick={() => refImageInputRef.current?.click()}
+            className="w-full p-2.5 rounded-lg bg-[#141923] border border-dashed border-[#FF5C35]/60 hover:border-[#FF5C35] disabled:opacity-60 text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+          >
+            <span className="w-7 h-7 rounded-md bg-[#FF5C35]/15 text-[#FF5C35] shrink-0 flex items-center justify-center">
+              {isAnalyzingRef ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+            </span>
+            <span className="flex flex-col min-w-0">
+              <span className="text-xs font-semibold text-white leading-tight truncate">
+                {isAnalyzingRef ? 'Analizando tu referencia…' : 'Copiar mi referencia visual'}
+              </span>
+              <span className="text-[10px] text-slate-400 leading-tight truncate mt-0.5">
+                Sube una captura (PNG/JPG) para copiar paleta, fondo y cortes
+              </span>
+            </span>
+          </button>
+
+          {config.customRefStyle && (
+            <div className="p-2 rounded-lg bg-[#090B0E] border border-[#232B38] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center -space-x-1 shrink-0">
+                  {[
+                    config.customRefStyle.bgA,
+                    config.customRefStyle.primary,
+                    config.customRefStyle.secondary,
+                    config.customRefStyle.accent,
+                  ].map((hex, i) => (
+                    <span
+                      key={`${hex}-${i}`}
+                      className="w-3.5 h-3.5 rounded-full border border-white/20"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+                <span className="text-[11px] font-medium text-slate-200 truncate">
+                  {config.customRefStyle.name}
+                </span>
+              </div>
+              <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                {config.customRefStyle.transition}
+              </span>
+            </div>
+          )}
+
           <div className="flex flex-col gap-1.5">
             {REEL_STYLES.map((style) => {
               const active = config.styleMode === style.id;
-              const swatch = STYLE_SWATCHES[style.id];
+              const swatch =
+                style.id === 'custom_ref' && config.customRefStyle
+                  ? { bg: config.customRefStyle.bgA, accent: config.customRefStyle.primary }
+                  : STYLE_SWATCHES[style.id];
               return (
                 <button
                   key={style.id}
@@ -481,7 +572,9 @@ export const LeftConfigPanel: React.FC<LeftConfigPanelProps> = ({
                   </span>
                   <span className="flex flex-col min-w-0">
                     <span className="text-xs font-semibold leading-tight truncate">
-                      {style.name}
+                      {style.id === 'custom_ref' && config.customRefStyle
+                        ? `Mi Ref: ${config.customRefStyle.name}`
+                        : style.name}
                     </span>
                     <span className="text-[10px] text-slate-400 leading-tight truncate mt-0.5">
                       {style.shortDesc}
@@ -501,8 +594,8 @@ export const LeftConfigPanel: React.FC<LeftConfigPanelProps> = ({
                 : 'bg-[#090B0E] border-[#232B38] text-slate-300 hover:border-slate-500'
             }`}
           >
-            <span>Alternar entre las 4 referencias</span>
-            <span className="font-mono tabular-nums text-[10px] text-slate-400">4/4</span>
+            <span>Alternar entre las 6 referencias</span>
+            <span className="font-mono tabular-nums text-[10px] text-slate-400">6/6</span>
           </button>
         </div>
 

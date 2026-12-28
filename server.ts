@@ -307,7 +307,7 @@ function extractScripts(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -569,36 +569,54 @@ async function startServer() {
     // Natural crisp Spanish Reels pace (~3.0 words/second), NEVER stretching short scripts across 20-30s!
     const idealSpeechSec = Math.max(4, Math.min(durationSec - 1.2, wordCount / 3.05));
 
-    try {
-      const interaction = await callWithRetry(() =>
-        audioAi.interactions.create({
-          model: 'gemini-3.8-flash-tts',
-          input: [
-            {
-              type: 'text',
-              text: narrationText,
-              annotations: [
-                {
-                  type: 'speech_metadata',
-                  style: `${preset.style} Ritmo ágil, enérgico y moderno de Reels (aproximadamente ${Math.round(idealSpeechSec)} segundos en total). Habla con fluidez natural, sin arrastrar sílabas ni hacer pausas largas entre frases. Lee exactamente el texto en orden, sin agregar ni omitir palabras.`,
+    const generateTtsWithFallback = async () => {
+      const stylePrompt = `${preset.style} Ritmo ágil, enérgico y moderno de Reels (aproximadamente ${Math.round(idealSpeechSec)} segundos en total). Habla con fluidez natural, sin arrastrar sílabas ni hacer pausas largas entre frases. Lee exactamente el texto en orden, sin agregar ni omitir palabras.`;
+      const attempts: Array<{ model: string; speechConfig: Array<{ voice: string; language?: string }> }> = [
+        { model: 'gemini-3.8-flash-lite-tts', speechConfig: [{ language: 'es-US', voice: preset.voice }] },
+        { model: 'gemini-3.8-flash-lite-tts', speechConfig: [{ voice: preset.voice }] },
+        { model: 'gemini-3.8-flash-tts', speechConfig: [{ language: 'es-US', voice: preset.voice }] },
+        { model: 'gemini-3.8-flash-tts', speechConfig: [{ voice: preset.voice }] },
+      ];
+      let lastErr: unknown;
+      for (const att of attempts) {
+        try {
+          const interaction = await callWithRetry(
+            () =>
+              audioAi.interactions.create({
+                model: att.model,
+                input: [
+                  {
+                    type: 'text',
+                    text: narrationText,
+                    annotations: [
+                      {
+                        type: 'speech_metadata',
+                        style: stylePrompt,
+                      },
+                    ],
+                  },
+                ],
+                response_format: { type: 'audio' },
+                generation_config: {
+                  speech_config: att.speechConfig,
                 },
-              ],
-            },
-          ],
-          response_format: { type: 'audio' },
-          generation_config: {
-            speech_config: [
-              {
-                language: 'es-US',
-                voice: preset.voice,
-              },
-            ],
-          },
-          store: false,
-        }),
-      );
+                store: false,
+              }),
+            1,
+          );
+          if (interaction.output_audio?.data) {
+            return interaction.output_audio;
+          }
+        } catch (err) {
+          lastErr = err;
+          console.warn(`[generate-voice] Intento ${att.model} falló:`, err instanceof Error ? err.message : err);
+        }
+      }
+      throw lastErr || new Error('No se recibió audio de voz.');
+    };
 
-      const audio = interaction.output_audio;
+    try {
+      const audio = await generateTtsWithFallback();
       if (!audio?.data) {
         res.status(502).json({
           error: 'No se recibió el audio de narración. Inténtalo de nuevo.',
@@ -614,6 +632,89 @@ async function startServer() {
       });
     } catch (error) {
       console.error('[generate-voice] Error:', error);
+      const mapped = mapApiError(error);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  app.post('/api/analyze-reference', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Falta configurar GEMINI_API_KEY en Configuración > Secretos para analizar tu referencia.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawDataUrl = typeof body.imageDataUrl === 'string' ? body.imageDataUrl : '';
+    const match = rawDataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i);
+    if (!match) {
+      res.status(400).json({ error: 'Sube una imagen válida (PNG, JPG o WebP) como referencia visual.' });
+      return;
+    }
+    const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+    const base64Data = match[2];
+
+    const styleSchema = {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Nombre breve en español del estilo detectado (2 a 3 palabras).' },
+        bgA: { type: 'string', description: 'Color hexadecimal #RRGGBB principal del fondo.' },
+        bgB: { type: 'string', description: 'Color hexadecimal #RRGGBB secundario del degradado de fondo.' },
+        primary: { type: 'string', description: 'Color hexadecimal #RRGGBB dominante de acento.' },
+        secondary: { type: 'string', description: 'Color hexadecimal #RRGGBB de contraste/secundario.' },
+        accent: { type: 'string', description: 'Color hexadecimal #RRGGBB brillante para etiquetas/destellos.' },
+        text: { type: 'string', description: 'Color hexadecimal #RRGGBB de alto contraste para titulares.' },
+        muted: { type: 'string', description: 'Color hexadecimal #RRGGBB suave para texto secundario.' },
+        isDark: { type: 'boolean', description: 'true si el fondo general de la referencia es oscuro.' },
+        layout: { type: 'string', enum: ['poster', 'split', 'kinetic', 'gallery'] },
+        texture: { type: 'string', enum: ['grid', 'dots', 'stripes', 'none'] },
+        typography: { type: 'string', enum: ['sans_bold', 'serif_mix', 'mono_tech'] },
+        transition: { type: 'string', enum: ['zoom', 'whip', 'iris', 'flash'] },
+        cardRadius: { type: 'integer', description: 'Radio de bordes de tarjetas entre 0 y 40.' },
+        summary: { type: 'string', description: 'Breve descripción de 1 línea en español del estilo extraído.' },
+      },
+      required: [
+        'name', 'bgA', 'bgB', 'primary', 'secondary', 'accent', 'text', 'muted',
+        'isDark', 'layout', 'texture', 'typography', 'transition', 'cardRadius', 'summary',
+      ],
+    };
+
+    try {
+      const interaction = await callWithRetry(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          input: [
+            {
+              type: 'image',
+              mime_type: mimeType,
+              data: base64Data,
+            },
+            {
+              type: 'text',
+              text: 'Analiza esta imagen de referencia visual para Reels de motion graphics y extrae su paleta exacta de colores hexadecimales, si es oscura o clara, su estilo de composición (poster, split, kinetic o gallery), textura de fondo (grid, dots, stripes o none), personalidad tipográfica (sans_bold, serif_mix o mono_tech), transición ideal (zoom, whip, iris o flash) y radio de esquinas. Asegúrate de que el color "text" tenga alto contraste legible sobre "bgA". Responde en español.',
+            },
+          ],
+          generation_config: { thinking_level: 'low' },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: styleSchema,
+          },
+          store: false,
+        }),
+      );
+
+      const raw = interaction.output_text?.trim() ?? '';
+      if (!raw) {
+        res.status(502).json({ error: 'No se pudo leer el estilo de la imagen.' });
+        return;
+      }
+      const parsed = JSON.parse(raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
+      res.json({ style: parsed });
+    } catch (error) {
+      console.error('[analyze-reference] Error:', error);
       const mapped = mapApiError(error);
       res.status(mapped.status).json({ error: mapped.message });
     }

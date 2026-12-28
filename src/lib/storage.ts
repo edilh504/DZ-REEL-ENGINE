@@ -30,6 +30,8 @@ export const DEFAULT_CONFIG: StudioConfig = {
   styleMode: 'grid_motion',
   enableVoice: true,
   voicePreset: 'documental',
+  enableSfx: true,
+  customRefStyle: null,
 };
 
 export interface StoredMusic {
@@ -75,11 +77,12 @@ export function loadConfig(): StudioConfig {
         parsed.styleMode === 'grid_motion' ||
         parsed.styleMode === 'editorial_mono' ||
         parsed.styleMode === 'social_red' ||
-        parsed.styleMode === 'studio_stage'
+        parsed.styleMode === 'studio_stage' ||
+        parsed.styleMode === 'kinetic_zoom' ||
+        parsed.styleMode === 'neon_wave' ||
+        parsed.styleMode === 'custom_ref'
           ? parsed.styleMode
-          : parsed.lockReferenceStyle === true
-            ? 'grid_motion'
-            : 'grid_motion',
+          : 'grid_motion',
       enableVoice: typeof parsed.enableVoice === 'boolean' ? parsed.enableVoice : true,
       voicePreset:
         parsed.voicePreset === 'documental' ||
@@ -87,6 +90,14 @@ export function loadConfig(): StudioConfig {
         parsed.voicePreset === 'cronista'
           ? parsed.voicePreset
           : 'documental',
+      enableSfx: typeof parsed.enableSfx === 'boolean' ? parsed.enableSfx : true,
+      customRefStyle:
+        parsed.customRefStyle &&
+        typeof parsed.customRefStyle === 'object' &&
+        typeof parsed.customRefStyle.bgA === 'string' &&
+        typeof parsed.customRefStyle.primary === 'string'
+          ? parsed.customRefStyle
+          : null,
     };
   } catch {
     return DEFAULT_CONFIG;
@@ -114,7 +125,10 @@ export function loadQueue(): StoredQueue | null {
         r.styleId === 'grid_motion' ||
         r.styleId === 'editorial_mono' ||
         r.styleId === 'social_red' ||
-        r.styleId === 'studio_stage'
+        r.styleId === 'studio_stage' ||
+        r.styleId === 'kinetic_zoom' ||
+        r.styleId === 'neon_wave' ||
+        r.styleId === 'custom_ref'
           ? r.styleId
           : 'grid_motion',
       status: r.status === 'exporting' || r.status === 'regenerating' ? 'ready' : r.status,
