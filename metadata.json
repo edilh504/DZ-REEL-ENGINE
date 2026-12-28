@@ -1,0 +1,6 @@
+{
+  "name": "DZ Reels Engine",
+  "description": "Generador automático de reels verticales de motion graphics 9:16 con guiones de IA, vista previa en canvas y exportación a MP4/WebM y ZIP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
